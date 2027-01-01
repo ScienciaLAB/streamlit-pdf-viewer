@@ -87,6 +87,52 @@ export default {
     // Read from props at use time: args can change between Streamlit reruns without remounting the component.
     const renderText = () => props.args.render_text === true;
     const allowClickableAnnotationsWithTextRendering = () => props.args.allow_clickable_annotations_with_text_rendering === true;
+    const persistentHighlight = () => renderText() && props.args.persistent_highlight === true;
+    const persistentHighlightColor = () => props.args.persistent_highlight_color || 'rgba(255, 235, 59, 0.4)';
+
+    // Converts the current text selection into permanent overlay rectangles inside each page,
+    // so the highlight survives after the browser clears the native selection.
+    const persistSelection = () => {
+      if (!persistentHighlight()) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+      const container = document.getElementById("pdfViewer");
+      if (!container) return;
+      const pages = container.querySelectorAll('.page');
+      for (let i = 0; i < selection.rangeCount; i++) {
+        const rects = Array.from(selection.getRangeAt(i).getClientRects());
+        rects.forEach((rect) => {
+          if (rect.width < 1 || rect.height < 1) return;
+          pages.forEach((pageDiv) => {
+            const pageRect = pageDiv.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            if (cx < pageRect.left || cx > pageRect.right || cy < pageRect.top || cy > pageRect.bottom) return;
+            const mark = document.createElement('div');
+            mark.className = 'persistent-highlight';
+            mark.style.position = 'absolute';
+            mark.style.left = `${rect.left - pageRect.left}px`;
+            mark.style.top = `${rect.top - pageRect.top}px`;
+            mark.style.width = `${rect.width}px`;
+            mark.style.height = `${rect.height}px`;
+            mark.style.background = persistentHighlightColor();
+            mark.style.pointerEvents = 'none';
+            mark.style.mixBlendMode = 'multiply';
+            mark.style.zIndex = '9';
+            pageDiv.appendChild(mark);
+          });
+        });
+      }
+      selection.removeAllRanges();
+    };
+
+    const clearPersistentHighlights = () => {
+      document.querySelectorAll('#pdfViewer .persistent-highlight').forEach((el) => el.remove());
+    };
+
+    const handleHighlightKeydown = (event) => {
+      if (event.key === 'Escape') clearPersistentHighlights();
+    };
 
     const parseWidthValue = (widthValue, fallbackValue = window.innerWidth) => {
       if (typeof widthValue === "string" && widthValue.endsWith("%")) {
@@ -522,6 +568,8 @@ export default {
       debouncedHandleResize();
       window.addEventListener("resize", debouncedHandleResize);
       document.addEventListener('click', handleClickOutside);
+      document.addEventListener('mouseup', persistSelection);
+      document.addEventListener('keydown', handleHighlightKeydown);
       if (pdfContainer.value) {
         resizeObserver.observe(pdfContainer.value);
       }
@@ -530,6 +578,8 @@ export default {
     onUnmounted(() => {
       window.removeEventListener("resize", debouncedHandleResize);
       document.removeEventListener('click', handleClickOutside);
+      document.removeEventListener('mouseup', persistSelection);
+      document.removeEventListener('keydown', handleHighlightKeydown);
       resizeObserver.disconnect();
     });
 
