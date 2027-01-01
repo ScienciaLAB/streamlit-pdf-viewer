@@ -49,7 +49,7 @@ def pdf_viewer(
         width: Union[str, int] = "100%",
         height: Optional[int] = None,
         key=None,
-        annotations: List[Dict[str, Union[str, int, float, bool]]] = [],
+        annotations: Optional[List[Dict[str, Union[str, int, float, bool]]]] = None,
         pages_vertical_spacing: int = 2,
         annotation_outline_size: int = 1,
         pages_to_render: List[int] = (),
@@ -67,7 +67,7 @@ def pdf_viewer(
     """
     pdf_viewer function to display a PDF file in a Streamlit app.
 
-    :param input: The source of the PDF file. Accepts a file path, URL, or binary data.
+    :param input: The source of the PDF file. Accepts a file path or binary data.
     :param width: Width of the PDF viewer in pixels. It defaults to 100%. It supports both integer (pixel, e.g. 700) and string (percentages, e.g. 90% will make the pdf render to 90% of the container/window/screen width. If the pdf width is larger than the screen width, it will horizontally scroll).
     :param height: Height of the PDF viewer in pixels. If not provided, the viewer show the whole content.
     :param key: An optional key that uniquely identifies this component. Used to preserve state in Streamlit apps.
@@ -86,7 +86,7 @@ def pdf_viewer(
     :param on_annotation_click: A callback function that will be called when an annotation is clicked. The function should accept a single argument, which is the annotation that was clicked. Defaults to None.
     :param allow_clickable_annotations_with_text_rendering: When True, annotations remain clickable even when render_text is enabled. Note that text selection will not work through annotation areas. Defaults to False.
 
-    The function reads the PDF file (from a file path, URL, or binary data), encodes it in base64,
+    The function reads the PDF file (from a file path or binary data), encodes it in base64,
     and uses a Streamlit component to render it in the app. It supports optional annotations and adjustable margins.
 
     Returns the value of the selected component (if any).
@@ -106,15 +106,19 @@ def pdf_viewer(
         raise TypeError("pages_to_render must be a list of integers")
 
     if resolution_boost < 1:
-        raise ValueError("resolution_boost must be greater than 1")
+        raise ValueError("resolution_boost must be at least 1")
     elif resolution_boost > 10:
-        raise ValueError("resolution_boost must be lower than 10")
+        raise ValueError("resolution_boost must be at most 10")
 
     if zoom_level is not None:
-        if isinstance(zoom_level, float) and (zoom_level < 0.1 or zoom_level > 10):
-            raise ValueError("If zoom_level is a float, it must be between 0.1 and 10")
-        elif isinstance(zoom_level, str) and zoom_level not in ["auto", "auto-height"]:
-            raise ValueError("If zoom_level is a string, it must be 'auto' or 'auto-height'")
+        if isinstance(zoom_level, str):
+            if zoom_level not in ["auto", "auto-height"]:
+                raise ValueError("If zoom_level is a string, it must be 'auto' or 'auto-height'")
+        elif isinstance(zoom_level, (int, float)) and not isinstance(zoom_level, bool):
+            if zoom_level < 0.1 or zoom_level > 10:
+                raise ValueError("If zoom_level is a number, it must be between 0.1 and 10")
+        else:
+            raise TypeError("zoom_level must be a number, 'auto', 'auto-height' or None")
 
     if viewer_align not in ["center", "left", "right"]:
         raise ValueError("viewer_align must be one of 'center', 'left', or 'right'")
@@ -132,17 +136,18 @@ def pdf_viewer(
         if scroll_to_annotation is not None and scroll_to_annotation < 1:
             scroll_to_annotation = None
 
-    if type(input) is not bytes:
+    if isinstance(input, (bytes, bytearray, memoryview)):
+        binary = bytes(input)
+    else:
         with open(input, 'rb') as fo:
             binary = fo.read()
-    else:
-        binary = input
 
+    if annotations is None:
+        annotations = []
     if not isinstance(annotations, list):
         raise TypeError("annotations must be a list of dictionaries")
     if any(not isinstance(annotation, dict) for annotation in annotations):
         raise TypeError("annotations must be a list of dictionaries")
-
 
     base64_pdf = base64.b64encode(binary).decode('utf-8')
     component_value = _component_func(
@@ -166,74 +171,45 @@ def pdf_viewer(
         allow_clickable_annotations_with_text_rendering=allow_clickable_annotations_with_text_rendering
     )
 
-    # Execute the custom callback function
+    # Execute the custom callback function. Streamlit returns the last component value on every rerun,
+    # so only run the callback for a click that has not been handled yet.
     if component_value and 'clicked_annotation' in component_value:
         clicked_annotation = component_value['clicked_annotation']
         if on_annotation_click is not None and callable(on_annotation_click):
-            on_annotation_click(clicked_annotation)
+            if _is_new_click(component_value.get('click_id')):
+                on_annotation_click(clicked_annotation)
     return component_value
+
+
+_HANDLED_CLICKS_STATE_KEY = "_streamlit_pdf_viewer_handled_clicks"
+
+
+def _is_new_click(click_id) -> bool:
+    """Record click_id as handled and return True if it had not been handled before."""
+    if click_id is None:
+        # Value from a frontend without click ids: keep the old behaviour.
+        return True
+    try:
+        import streamlit as st
+        handled = st.session_state.setdefault(_HANDLED_CLICKS_STATE_KEY, set())
+    except Exception:
+        return True
+    if click_id in handled:
+        return False
+    handled.add(click_id)
+    return True
 
 
 if not _RELEASE:
     import streamlit as st
-    from streamlit import markdown
-
-    # from glob import glob
-
-    # paths = glob("/Users/lfoppiano/kDrive/library/articles/materials informatics/polymers/*.pdf")
-    # path = "/Users/lfoppiano/development/projects/alirahelth/data/articles/Basso Dias RAD 2022.pdf"
-    # values = list(range(1, 10))
-    # for id, tab in enumerate(st.tabs([f"tab {val}" for val in values])):
-    #     with tab:
-    #         with st.container(height=600):
-    #             pdf_viewer(path, width=800, render_text=True, resolution_boost=values[id])
-    #
-    # def scroll_to_page(page):
-    # st.markdown(
-    #     """
-    #     function(){
-    #         document.getElementById(""" + page + """).scrollIntoView({behavior: 'smooth'})
-    #     };
-    #
-    #     function()
-    #     """, unsafe_allow_html=True)
-
-    # print(page)
-    # st.components.v1.html(
-    #     """
-    #     <script>
-    #         function scrollDown(){
-    #             page_canvas = document.getElementById('""" + page + """')
-    #             console.log(page_canvas)
-    #             page_canvas.scrollIntoView({behavior: 'smooth'})
-    #         }
-    #         scrollDown()
-    #     </script>
-    #     """
-    # )
 
     with open("resources/test.pdf", 'rb') as fo:
         binary = fo.read()
-
-    with open("resources/test.pdf", 'rb') as fo:
-        binary2 = fo.read()
 
     with open("resources/annotations.sample.json", 'rb') as fo:
         annotations = json.loads(fo.read())
 
     tab1, tab2 = st.tabs(["tab1", "tab2"])
-
-    # st.markdown("""
-    #     <style>
-    #     * {
-    #     overflow-anchor: none !important;
-    #     }
-    #     </style>""", unsafe_allow_html=True)
-    # @st.fragment
-    # def show_buttons_scrolling(pages_id: List):
-    #     for page in pages_id:
-    #         print(page)
-    #         st.button(f"Page {page}", key=f"page_{page}", on_click=scroll_to_page, args=(page,))
 
     with tab1:
         st.markdown("tab 1")
@@ -245,17 +221,11 @@ if not _RELEASE:
                 key="bao",
                 scroll_to_page=3
             )
-        # st.markdown(viewer)
-        # st.markdown(type(viewer))
-        # if type(viewer) == dict:
-        #     annotations_id = viewer['annotations']
-        #     pages_id = viewer['pages']
-        #     show_buttons_scrolling(pages_id)
 
     with tab2:
         st.markdown("tab 2")
         viewer2 = pdf_viewer(
-            binary2,
+            binary,
             height=500,
             annotations=annotations,
             render_text=True,
@@ -263,17 +233,3 @@ if not _RELEASE:
             resolution_boost=4,
             scroll_to_annotation=2
         )
-
-## Issue with Chrome
-
-# from glob import glob
-#
-# # paths = glob("/Users/lfoppiano/kDrive/library/articles/materials informatics/polymers/*.pdf")
-# paths = glob("/Users/lfoppiano/development/projects/alirahelth/data/articles/*.pdf")
-# for id, (tab, path) in enumerate(zip(st.tabs(paths),paths)):
-#     with tab:
-#         with st.container(height=600):
-#             if id == 0:
-#                 pdf_viewer(path, width=500, render_text=True)
-#             else:
-#                 pdf_viewer(path, width=1000, render_text=True)
