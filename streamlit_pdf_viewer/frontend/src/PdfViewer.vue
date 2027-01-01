@@ -81,9 +81,12 @@ export default {
     const pdfContainer = ref(null);
     const manualZoomInput = ref(100);
     const isRendering = ref(false);
+    // Set when a render is requested while another one is in progress, so the latest args are not dropped.
+    let renderPending = false;
 
-    const renderText = props.args.render_text === true;
-    const allowClickableAnnotationsWithTextRendering = props.args.allow_clickable_annotations_with_text_rendering === true;
+    // Read from props at use time: args can change between Streamlit reruns without remounting the component.
+    const renderText = () => props.args.render_text === true;
+    const allowClickableAnnotationsWithTextRendering = () => props.args.allow_clickable_annotations_with_text_rendering === true;
 
     const parseWidthValue = (widthValue, fallbackValue = window.innerWidth) => {
       if (typeof widthValue === "string" && widthValue.endsWith("%")) {
@@ -161,16 +164,18 @@ export default {
         border = "solid"
       }
       annotationDiv.style.outline = `${props.args.annotation_outline_size * scale}px ${border} ${annotation.color}`;
-      const annotationsClickable = !renderText || allowClickableAnnotationsWithTextRendering;
+      const annotationsClickable = !renderText() || allowClickableAnnotationsWithTextRendering();
       annotationDiv.style.cursor = annotationsClickable ? 'pointer' : 'text';
       annotationDiv.style.pointerEvents = annotationsClickable ? 'auto' : 'none';
       // Use higher z-index when annotations need to be above text layer (z-index 11)
-      annotationDiv.style.zIndex = (renderText && allowClickableAnnotationsWithTextRendering) ? 12 : 10;
+      annotationDiv.style.zIndex = (renderText() && allowClickableAnnotationsWithTextRendering()) ? 12 : 10;
 
       if (annotationsClickable) {
         annotationDiv.addEventListener('click', () => {
           Streamlit.setComponentValue({
             clicked_annotation: {index: annotation.id, ...annotation},
+            // Unique per click, so the Python side can run on_annotation_click once per click, not on every rerun.
+            click_id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
           });
         });
       }
@@ -206,7 +211,7 @@ export default {
 
       pageDiv.appendChild(canvasWrapper);
 
-      if (renderText) {
+      if (renderText()) {
         const textContent = await page.getTextContent();
         const textLayerDiv = document.createElement("div");
         textLayerDiv.className = "textLayer";
@@ -297,7 +302,9 @@ export default {
               anno => Number(anno.page) === pageNumber
           );
 
-          totalHeight.value += canvas.height / ((window.devicePixelRatio || 1) * resolutionBoost);
+          // Each page div is the viewport height, plus its bottom margin and the optional 1px separator.
+          totalHeight.value += scaledViewport.height + props.args.pages_vertical_spacing
+              + (props.args.show_page_separator ? 1 : 0);
           await renderPage(page, canvas, scaledViewport, annotationsForPage, annotationCount);
           annotationCount += annotationsForPage.length
 
@@ -329,6 +336,8 @@ export default {
           cMapUrl: CMAP_URL,
           cMapPacked: CMAP_PACKED,
           enableXfa: ENABLE_XFA,
+          // Defense in depth against malicious fonts (see CVE-2024-4367): never compile font code with eval.
+          isEvalSupported: false,
         });
         const pdf = await loadingTask.promise;
         pdfInstance.value = pdf;
@@ -383,7 +392,10 @@ export default {
     };
 
     const handleResize = async () => {
-      if (isRendering.value) return;
+      if (isRendering.value) {
+        renderPending = true;
+        return;
+      }
       // Skip render if container is hidden (e.g., inactive Streamlit tab)
       if (pdfContainer.value && pdfContainer.value.clientWidth === 0) return;
       isRendering.value = true;
@@ -398,10 +410,37 @@ export default {
       } finally {
         isRendering.value = false;
       }
+      if (renderPending) {
+        renderPending = false;
+        handleResize();
+      }
     };
 
     watch(() => props.args.binary, () => {
       handleResize();
+    });
+
+    // Streamlit sends a fresh args object on every rerun, so compare by value to re-render only on real changes.
+    watch(() => JSON.stringify([
+      props.args.annotations,
+      props.args.pages_to_render,
+      props.args.render_text,
+      props.args.resolution_boost,
+      props.args.pages_vertical_spacing,
+      props.args.annotation_outline_size,
+      props.args.show_page_separator,
+      props.args.allow_clickable_annotations_with_text_rendering,
+      props.args.width,
+      props.args.height,
+    ]), () => {
+      handleResize();
+    });
+
+    // A new scroll target only needs a scroll, not a re-render. A re-render in progress scrolls when it finishes.
+    watch(() => JSON.stringify([props.args.scroll_to_page, props.args.scroll_to_annotation]), () => {
+      if (!isRendering.value) {
+        scrollToItem();
+      }
     });
 
     watch(() => props.args.zoom_level, (newVal) => {
