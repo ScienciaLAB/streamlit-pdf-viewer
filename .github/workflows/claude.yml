@@ -25,12 +25,15 @@ jobs:
       id-token: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 1
-          token: ${{ secrets.BOT_GITHUB_TOKEN }}
+          # Fall back to the workflow token when BOT_GITHUB_TOKEN is not set:
+          # checkout fails on an empty token.
+          token: ${{ secrets.BOT_GITHUB_TOKEN || github.token }}
 
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Empty when BOT_GITHUB_TOKEN is not set: the action then uses the Claude GitHub App's token.
           github_token: ${{ secrets.BOT_GITHUB_TOKEN }}
