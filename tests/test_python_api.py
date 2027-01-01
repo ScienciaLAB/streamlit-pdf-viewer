@@ -2,10 +2,20 @@ import os
 
 import pytest
 
-from streamlit_pdf_viewer import _is_new_click, pdf_viewer
+import streamlit as st
+
+from streamlit_pdf_viewer import _HANDLED_CLICKS_STATE_KEY, _is_new_click, pdf_viewer
 from tests import ROOT_DIRECTORY
 
 PDF_PATH = os.path.join(ROOT_DIRECTORY, "resources/test.pdf")
+
+
+@pytest.fixture(autouse=True)
+def clear_handled_clicks():
+    # Session state outlives a test in bare mode, and CI runs each test once per browser in one process.
+    st.session_state.pop(_HANDLED_CLICKS_STATE_KEY, None)
+    yield
+    st.session_state.pop(_HANDLED_CLICKS_STATE_KEY, None)
 
 
 @pytest.mark.parametrize("zoom_level", [0, 11, 0.05, 20.0])
