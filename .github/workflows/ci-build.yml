@@ -58,8 +58,8 @@ jobs:
           python -m build
       - name: Test with pytest
         run: |          
-          pip install playwright==1.52.0 pytest-playwright==0.7.0 pytest==8.3.5 pytest-github-actions-annotate-failures pytest-cov==6.2.1
-          playwright install chromium firefox
+          pip install playwright==1.63.0 pytest-playwright==0.7.0 pytest==8.3.5 pytest-github-actions-annotate-failures pytest-cov==6.2.1
+          playwright install --with-deps chromium firefox
           pytest --cov=streamlit_pdf_viewer --cov-report xml
       - name: Coveralls
         uses: coverallsapp/github-action@v2
