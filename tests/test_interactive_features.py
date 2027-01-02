@@ -15,7 +15,7 @@ def test_zoom_controls_visibility(page: Page):
     iframe_frame = page.frame_locator('iframe[title="streamlit_pdf_viewer.streamlit_pdf_viewer"]').nth(0)
 
     # Check zoom button is visible
-    zoom_button = iframe_frame.locator('button.zoom-button')
+    zoom_button = iframe_frame.locator('.top-buttons button.control-button').nth(1)
     expect(zoom_button).to_be_visible()
 
     # Click to open zoom panel and verify controls

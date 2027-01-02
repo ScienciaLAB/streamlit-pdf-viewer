@@ -63,6 +63,7 @@ def pdf_viewer(
         scroll_behavior: str = "smooth",
         on_annotation_click: Optional[Callable[[dict], None]] = None,
         allow_clickable_annotations_with_text_rendering: bool = False,
+        show_fullscreen_toggle: bool = True,
 ):
     """
     pdf_viewer function to display a PDF file in a Streamlit app.
@@ -85,6 +86,7 @@ def pdf_viewer(
     :param scroll_behavior: The scrolling behavior when navigating to a page or annotation. Can be "smooth" (animated scroll) or "instant" (immediate jump). Defaults to "smooth".
     :param on_annotation_click: A callback function that will be called when an annotation is clicked. The function should accept a single argument, which is the annotation that was clicked. Defaults to None.
     :param allow_clickable_annotations_with_text_rendering: When True, annotations remain clickable even when render_text is enabled. Note that text selection will not work through annotation areas. Defaults to False.
+    :param show_fullscreen_toggle: Whether to show button to toggle maximized mode. This provides expanded viewing within the component boundaries rather than browser fullscreen. Defaults to True.
 
     The function reads the PDF file (from a file path or binary data), encodes it in base64,
     and uses a Streamlit component to render it in the app. It supports optional annotations and adjustable margins.
@@ -168,7 +170,8 @@ def pdf_viewer(
         scroll_to_page=scroll_to_page,
         scroll_to_annotation=scroll_to_annotation,
         scroll_behavior=scroll_behavior,
-        allow_clickable_annotations_with_text_rendering=allow_clickable_annotations_with_text_rendering
+        allow_clickable_annotations_with_text_rendering=allow_clickable_annotations_with_text_rendering,
+        show_fullscreen_toggle=show_fullscreen_toggle,
     )
 
     # Execute the custom callback function. Streamlit returns the last component value on every rerun,
