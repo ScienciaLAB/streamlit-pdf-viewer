@@ -70,6 +70,7 @@ jobs:
           # - copy the wheel before "pip install" needs it
           # - use the pre-computed revision.txt instead of .git
           # - Spaces run as UID 1000, which needs a writable home for streamlit
+          # - Spaces embed the app in a cross-site iframe, where browsers block the XSRF cookie: uploads fail with 403
           # - Python 3.9 is EOL and holds streamlit back at 1.50
           # - software-properties-common is unused, and gone from Debian trixie (the current python:*-slim base)
           sed -i \
@@ -79,11 +80,11 @@ jobs:
             -e 's|^COPY \.git .*|COPY revision.txt .|' \
             -e '/^RUN git rev-parse/d' \
             -e '/^RUN rm -rf .*\.git$/d' \
-            -e 's|^ENTRYPOINT|RUN useradd -m -u 1000 user\nUSER user\nENV HOME=/home/user\n\n&|' \
+            -e 's|^ENTRYPOINT|RUN useradd -m -u 1000 user\nUSER user\nENV HOME=/home/user\nENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false\n\n&|' \
             Dockerfile
           cat Dockerfile
           # Fail here, rather than in the Space build, if the upstream Dockerfile changed shape
-          for line in 'FROM python:3.12-slim' 'COPY requirements.txt *.whl ./' 'COPY revision.txt .' 'USER user'; do
+          for line in 'FROM python:3.12-slim' 'COPY requirements.txt *.whl ./' 'COPY revision.txt .' 'USER user' 'ENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false'; do
             grep -qxF "$line" Dockerfile || { echo "::error::Could not adapt the structure-vision Dockerfile (missing: $line)"; exit 1; }
           done
 
