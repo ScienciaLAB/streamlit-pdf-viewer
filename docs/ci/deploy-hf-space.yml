@@ -1,0 +1,82 @@
+# Copy this file to .github/workflows/deploy-hf-space.yml
+# (Claude's GitHub App cannot write to .github/workflows).
+#
+# Deploys the current branch of streamlit-pdf-viewer, bundled in structure-vision,
+# to a Hugging Face Space for testing.
+#
+# Required repository secrets: HF_TOKEN (write token), HF_SPACE (e.g. "user/space-name")
+# Triggers: manual run, or a pull request carrying the "deploy" label.
+name: Deploy to HF space
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [ labeled, synchronize, reopened ]
+
+concurrency:
+  group: deploy-hf-space
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # For PRs: only when the "deploy" label is present. Skip fork PRs (no secrets).
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'deploy') &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pdf-viewer
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Build frontend and wheel
+        run: |
+          cd pdf-viewer/streamlit_pdf_viewer/frontend
+          npm install
+          npm run build
+          cd ../..
+          pip install build
+          python -m build --wheel
+
+      - name: Checkout structure-vision
+        uses: actions/checkout@v6
+        with:
+          repository: ScienciaLAB/structure-vision
+          path: structure-vision
+
+      - name: Inject the built wheel into structure-vision
+        run: |
+          cd structure-vision
+          WHEEL=$(ls ../pdf-viewer/dist/*.whl | head -n1)
+          cp "$WHEEL" .
+          WHEEL_NAME=$(basename "$WHEEL")
+          # Replace any existing streamlit-pdf-viewer requirement with the local wheel
+          if [ -f requirements.txt ]; then
+            sed -i '/^streamlit[-_]pdf[-_]viewer/d' requirements.txt
+            echo "./$WHEEL_NAME" >> requirements.txt
+          else
+            echo "./$WHEEL_NAME" > requirements.txt
+          fi
+          cat requirements.txt
+
+      - name: Push to Hugging Face space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ secrets.HF_SPACE }}
+        run: |
+          cd structure-vision
+          rm -rf .git
+          git init -b main
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "github-actions"
+          git add -A
+          git commit -m "Deploy streamlit-pdf-viewer @ ${GITHUB_SHA}"
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" main
