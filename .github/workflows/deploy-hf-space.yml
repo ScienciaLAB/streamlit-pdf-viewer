@@ -3,22 +3,15 @@
 #
 # Required repository secrets: HF_TOKEN (write token), HF_SPACE (e.g. "user/space-name")
 # The Space must already exist, with GROBID_URL set in its own variables/secrets.
-# Triggers: manual run, or a pull request carrying the "deploy" label.
+# Called by ci-build.yml once the tests have passed: on manual runs, or on pull requests
+# carrying the "deploy" label.
 name: Deploy to HF space
 
 on:
-  workflow_dispatch:
-  pull_request:
-    types: [ labeled, synchronize, reopened ]
+  workflow_call:
 
 jobs:
   deploy:
-    # For PRs: only when the "deploy" label is present. Skip fork PRs (no secrets).
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      (contains(github.event.pull_request.labels.*.name, 'deploy') &&
-       github.event.pull_request.head.repo.full_name == github.repository)
-    # Job level, so that skipped runs (unlabelled PRs) don't cancel an ongoing deploy
     concurrency:
       group: deploy-hf-space
       cancel-in-progress: true
@@ -71,11 +64,7 @@ jobs:
           # - use the pre-computed revision.txt instead of .git
           # - Spaces run as UID 1000, which needs a writable home for streamlit
           # - Spaces embed the app in a cross-site iframe, where browsers block the XSRF cookie: uploads fail with 403
-          # - Python 3.9 is EOL and holds streamlit back at 1.50
-          # - software-properties-common is unused, and gone from Debian trixie (the current python:*-slim base)
           sed -i \
-            -e 's|^FROM python:.*|FROM python:3.12-slim|' \
-            -e '/^ *software-properties-common *\\$/d' \
             -e 's|^COPY requirements.txt .*|COPY requirements.txt *.whl ./|' \
             -e 's|^COPY \.git .*|COPY revision.txt .|' \
             -e '/^RUN git rev-parse/d' \
@@ -84,7 +73,7 @@ jobs:
             Dockerfile
           cat Dockerfile
           # Fail here, rather than in the Space build, if the upstream Dockerfile changed shape
-          for line in 'FROM python:3.12-slim' 'COPY requirements.txt *.whl ./' 'COPY revision.txt .' 'USER user' 'ENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false'; do
+          for line in 'COPY requirements.txt *.whl ./' 'COPY revision.txt .' 'USER user' 'ENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false'; do
             grep -qxF "$line" Dockerfile || { echo "::error::Could not adapt the structure-vision Dockerfile (missing: $line)"; exit 1; }
           done
 
