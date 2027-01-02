@@ -72,6 +72,18 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SPACE: ${{ secrets.HF_SPACE }}
         run: |
+          # HF git over HTTPS needs the real username (not a placeholder) plus a write token.
+          # Resolve the username from the token itself.
+          HF_USER=$(curl -sf -H "Authorization: Bearer ${HF_TOKEN}" https://huggingface.co/api/whoami-v2 \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['name'])") || {
+            echo "::error::HF_TOKEN is invalid or empty (whoami failed). Use a token with write access."
+            exit 1
+          }
+          echo "::add-mask::${HF_USER}"
+          # Accept either "user/space" or a full https://huggingface.co/spaces/user/space URL
+          SPACE="${HF_SPACE#https://huggingface.co/spaces/}"
+          SPACE="${SPACE%/}"
+
           cd structure-vision
           rm -rf .git
           git init -b main
@@ -79,4 +91,4 @@ jobs:
           git config user.name "github-actions"
           git add -A
           git commit -m "Deploy streamlit-pdf-viewer @ ${GITHUB_SHA}"
-          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" main
+          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${SPACE}" main
