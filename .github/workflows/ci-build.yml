@@ -1,30 +1,39 @@
 name: Build unstable
 
-on: [ push, pull_request ]
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
+  workflow_dispatch:
 
 concurrency:
-  group: unstable
+  # Per branch/PR: with a single shared group, a run queued by one PR cancels the pending one
+  # of another, together with its deploy. Runs for unrelated labels get their own group.
+  group: unstable-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'deploy' && '-label' || '' }}
 #  cancel-in-progress: true
 
 
 jobs:
   build:
+    # Adding a label only matters when it is "deploy"
+    if: github.event.action != 'labeled' || github.event.label.name == 'deploy'
     strategy:
       matrix:
         os: [ubuntu-latest]
         python-version: [ '3.10', '3.11', '3.12', '3.13']
-        node-version: [ 18, 20 ]
+        node-version: [ 22, 24 ]
 
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{matrix.node-version}}
       - name: build frontend
@@ -55,8 +64,8 @@ jobs:
           python -m build
       - name: Test with pytest
         run: |          
-          pip install playwright==1.52.0 pytest-playwright==0.7.0 pytest==8.3.5 pytest-github-actions-annotate-failures pytest-cov==6.2.1
-          playwright install chromium firefox
+          pip install playwright==1.63.0 pytest-playwright==0.7.0 pytest==8.3.5 pytest-github-actions-annotate-failures pytest-cov==6.2.1
+          playwright install --with-deps chromium firefox
           pytest --cov=streamlit_pdf_viewer --cov-report xml
       - name: Coveralls
         uses: coverallsapp/github-action@v2
@@ -73,3 +82,14 @@ jobs:
         uses: coverallsapp/github-action@v2
         with:
           parallel-finished: true
+
+  deploy:
+    # Only after the whole test matrix has passed.
+    # For PRs: only when the "deploy" label is present. Skip fork PRs (no secrets).
+    needs: [ build ]
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'deploy') &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/deploy-hf-space.yml
+    secrets: inherit
