@@ -1,0 +1,106 @@
+# Deploys the current branch of streamlit-pdf-viewer, bundled in structure-vision,
+# to a Hugging Face Space for testing.
+#
+# Required repository secrets: HF_TOKEN (write token), HF_SPACE (e.g. "user/space-name")
+# The Space must already exist, with GROBID_URL set in its own variables/secrets.
+# Called by ci-build.yml once the tests have passed: on manual runs, or on pull requests
+# carrying the "deploy" label.
+name: Deploy to HF space
+
+on:
+  workflow_call:
+
+jobs:
+  deploy:
+    concurrency:
+      group: deploy-hf-space
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pdf-viewer
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Build frontend and wheel
+        run: |
+          cd pdf-viewer/streamlit_pdf_viewer/frontend
+          npm install
+          npm run build
+          cd ../..
+          pip install build
+          python -m build --wheel
+
+      - name: Checkout structure-vision
+        uses: actions/checkout@v6
+        with:
+          repository: ScienciaLAB/structure-vision
+          path: structure-vision
+
+      - name: Inject the built wheel into structure-vision
+        run: |
+          WHEEL=$(ls pdf-viewer/dist/*.whl)
+          WHEEL_NAME=$(basename "$WHEEL")
+          cp "$WHEEL" structure-vision/
+          cd structure-vision
+          # Replace the released streamlit-pdf-viewer with the local wheel
+          sed -i '/^streamlit[-_]pdf[-_]viewer/d' requirements.txt
+          echo "./$WHEEL_NAME" >> requirements.txt
+          cat requirements.txt
+
+      - name: Adapt structure-vision to run as a Space
+        run: |
+          cd structure-vision
+          # Shown in the app as the revision; the Dockerfile reads it from .git, which we don't upload
+          git -C ../pdf-viewer rev-parse --short HEAD > revision.txt
+
+          # - copy the wheel before "pip install" needs it
+          # - use the pre-computed revision.txt instead of .git
+          # - Spaces run as UID 1000, which needs a writable home for streamlit
+          # - Spaces embed the app in a cross-site iframe, where browsers block the XSRF cookie: uploads fail with 403
+          sed -i \
+            -e 's|^COPY requirements.txt .*|COPY requirements.txt *.whl ./|' \
+            -e 's|^COPY \.git .*|COPY revision.txt .|' \
+            -e '/^RUN git rev-parse/d' \
+            -e '/^RUN rm -rf .*\.git$/d' \
+            -e 's|^ENTRYPOINT|RUN useradd -m -u 1000 user\nUSER user\nENV HOME=/home/user\nENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false\n\n&|' \
+            Dockerfile
+          cat Dockerfile
+          # Fail here, rather than in the Space build, if the upstream Dockerfile changed shape
+          for line in 'COPY requirements.txt *.whl ./' 'COPY revision.txt .' 'USER user' 'ENV STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false'; do
+            grep -qxF "$line" Dockerfile || { echo "::error::Could not adapt the structure-vision Dockerfile (missing: $line)"; exit 1; }
+          done
+
+          # Spaces are configured via the README front matter
+          {
+            printf '%s\n' '---' 'title: Structure Vision (testing)' 'sdk: docker' 'app_port: 8501' '---' ''
+            cat README.md
+          } > README.tmp
+          mv README.tmp README.md
+
+      - name: Upload to Hugging Face space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ secrets.HF_SPACE }}
+        run: |
+          # Tolerate stray whitespace/newlines pasted into the secrets
+          HF_TOKEN=$(printf '%s' "$HF_TOKEN" | tr -d '[:space:]')
+          HF_SPACE=$(printf '%s' "$HF_SPACE" | tr -d '[:space:]')
+          [ -n "$HF_TOKEN" ] || { echo "::error::The HF_TOKEN secret is not set (or empty)"; exit 1; }
+          [ -n "$HF_SPACE" ] || { echo "::error::The HF_SPACE secret is not set (or empty)"; exit 1; }
+          # Accept either "user/space" or a full https://huggingface.co/spaces/user/space URL
+          SPACE="${HF_SPACE#https://huggingface.co/spaces/}"
+          SPACE="${SPACE%/}"
+
+          pip install 'huggingface_hub>=1.0'
+          hf auth whoami || { echo "::error::Hugging Face rejected HF_TOKEN. Create a new token with write access to the Space and update the secret."; exit 1; }
+          # --delete removes files from earlier deploys (e.g. old wheels)
+          hf upload "$SPACE" structure-vision . --repo-type space \
+            --exclude '.github/*' --delete '*' \
+            --commit-message "Deploy streamlit-pdf-viewer @ ${GITHUB_SHA}"
