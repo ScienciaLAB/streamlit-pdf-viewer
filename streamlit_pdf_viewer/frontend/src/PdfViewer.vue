@@ -87,6 +87,81 @@ export default {
     // Read from props at use time: args can change between Streamlit reruns without remounting the component.
     const renderText = () => props.args.render_text === true;
     const allowClickableAnnotationsWithTextRendering = () => props.args.allow_clickable_annotations_with_text_rendering === true;
+    const persistentHighlight = () => renderText() && props.args.persistent_highlight === true;
+    const persistentHighlightColor = () => props.args.persistent_highlight_color || 'rgba(255, 235, 59, 0.4)';
+
+    // Highlights made by the user, in page coordinates at scale 1 (like the annotations), so that they can be
+    // drawn again at any zoom level after the pages are re-rendered.
+    let storedHighlights = [];
+
+    const drawHighlight = (highlight, pageDiv) => {
+      const scale = Number(pageDiv.dataset.scale);
+      const mark = document.createElement('div');
+      mark.className = 'persistent-highlight';
+      mark.style.position = 'absolute';
+      mark.style.left = `${highlight.x * scale}px`;
+      mark.style.top = `${highlight.y * scale}px`;
+      mark.style.width = `${highlight.width * scale}px`;
+      mark.style.height = `${highlight.height * scale}px`;
+      mark.style.background = highlight.color;
+      mark.style.pointerEvents = 'none';
+      mark.style.mixBlendMode = 'multiply';
+      mark.style.zIndex = '9';
+      pageDiv.appendChild(mark);
+    };
+
+    const drawStoredHighlights = (pageDiv) => {
+      if (!persistentHighlight()) return;
+      storedHighlights
+          .filter((highlight) => highlight.page === Number(pageDiv.dataset.pageNumber))
+          .forEach((highlight) => drawHighlight(highlight, pageDiv));
+    };
+
+    const removeDrawnHighlights = () => {
+      document.querySelectorAll('#pdfViewer .persistent-highlight').forEach((el) => el.remove());
+    };
+
+    // Converts the current text selection into highlights, so it survives after the browser clears the native selection.
+    const persistSelection = () => {
+      if (!persistentHighlight()) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+      const pages = Array.from(document.querySelectorAll('#pdfViewer .page'));
+      for (let i = 0; i < selection.rangeCount; i++) {
+        Array.from(selection.getRangeAt(i).getClientRects()).forEach((rect) => {
+          if (rect.width < 1 || rect.height < 1) return;
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const pageDiv = pages.find((div) => {
+            const pageRect = div.getBoundingClientRect();
+            return cx >= pageRect.left && cx <= pageRect.right && cy >= pageRect.top && cy <= pageRect.bottom;
+          });
+          if (!pageDiv) return;
+          const pageRect = pageDiv.getBoundingClientRect();
+          const scale = Number(pageDiv.dataset.scale);
+          const highlight = {
+            page: Number(pageDiv.dataset.pageNumber),
+            x: (rect.left - pageRect.left) / scale,
+            y: (rect.top - pageRect.top) / scale,
+            width: rect.width / scale,
+            height: rect.height / scale,
+            color: persistentHighlightColor(),
+          };
+          storedHighlights.push(highlight);
+          drawHighlight(highlight, pageDiv);
+        });
+      }
+      selection.removeAllRanges();
+    };
+
+    const clearPersistentHighlights = () => {
+      storedHighlights = [];
+      removeDrawnHighlights();
+    };
+
+    const handleHighlightKeydown = (event) => {
+      if (event.key === 'Escape') clearPersistentHighlights();
+    };
 
     const parseWidthValue = (widthValue, fallbackValue = window.innerWidth) => {
       if (typeof widthValue === "string" && widthValue.endsWith("%")) {
@@ -193,6 +268,8 @@ export default {
 
       const pageDiv = document.createElement('div');
       pageDiv.className = 'page';
+      pageDiv.dataset.pageNumber = page.pageNumber;
+      pageDiv.dataset.scale = viewport.scale;
       pageDiv.style.position = 'relative';
       pageDiv.style.width = `${viewport.width}px`;
       pageDiv.style.height = `${viewport.height}px`;
@@ -239,6 +316,8 @@ export default {
           renderAnnotation(annotation, annotationUniqueIndex, pageDiv, viewport.scale);
         });
       }
+
+      drawStoredHighlights(pageDiv);
 
       const pdfViewer = document.getElementById("pdfViewer");
       pdfViewer.appendChild(pageDiv);
@@ -417,6 +496,8 @@ export default {
     };
 
     watch(() => props.args.binary, () => {
+      // The highlights belong to the previous document.
+      clearPersistentHighlights();
       handleResize();
     });
 
@@ -434,6 +515,12 @@ export default {
       props.args.height,
     ]), () => {
       handleResize();
+    });
+
+    // Turning the option off hides the highlights, turning it on again shows them. No re-render needed.
+    watch(persistentHighlight, () => {
+      removeDrawnHighlights();
+      document.querySelectorAll('#pdfViewer .page').forEach(drawStoredHighlights);
     });
 
     // A new scroll target only needs a scroll, not a re-render. A re-render in progress scrolls when it finishes.
@@ -522,6 +609,8 @@ export default {
       debouncedHandleResize();
       window.addEventListener("resize", debouncedHandleResize);
       document.addEventListener('click', handleClickOutside);
+      document.addEventListener('mouseup', persistSelection);
+      document.addEventListener('keydown', handleHighlightKeydown);
       if (pdfContainer.value) {
         resizeObserver.observe(pdfContainer.value);
       }
@@ -530,6 +619,8 @@ export default {
     onUnmounted(() => {
       window.removeEventListener("resize", debouncedHandleResize);
       document.removeEventListener('click', handleClickOutside);
+      document.removeEventListener('mouseup', persistSelection);
+      document.removeEventListener('keydown', handleHighlightKeydown);
       resizeObserver.disconnect();
     });
 

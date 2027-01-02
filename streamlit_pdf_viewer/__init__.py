@@ -63,6 +63,8 @@ def pdf_viewer(
         scroll_behavior: str = "smooth",
         on_annotation_click: Optional[Callable[[dict], None]] = None,
         allow_clickable_annotations_with_text_rendering: bool = False,
+        persistent_highlight: bool = False,
+        persistent_highlight_color: str = "rgba(255, 235, 59, 0.4)",
 ):
     """
     pdf_viewer function to display a PDF file in a Streamlit app.
@@ -85,6 +87,8 @@ def pdf_viewer(
     :param scroll_behavior: The scrolling behavior when navigating to a page or annotation. Can be "smooth" (animated scroll) or "instant" (immediate jump). Defaults to "smooth".
     :param on_annotation_click: A callback function that will be called when an annotation is clicked. The function should accept a single argument, which is the annotation that was clicked. Defaults to None.
     :param allow_clickable_annotations_with_text_rendering: When True, annotations remain clickable even when render_text is enabled. Note that text selection will not work through annotation areas. Defaults to False.
+    :param persistent_highlight: When True (requires render_text=True), text selected with the mouse stays highlighted after the mouse button is released. Press Escape to clear the highlights. They are kept when zooming and, if a fixed `key` is set, when other parameters change (without a `key`, Streamlit recreates the viewer on every parameter change). They are not sent to Python, and are lost when the page is reloaded. Defaults to False.
+    :param persistent_highlight_color: Any CSS color used for new persistent highlights. Defaults to a translucent yellow.
 
     The function reads the PDF file (from a file path or binary data), encodes it in base64,
     and uses a Streamlit component to render it in the app. It supports optional annotations and adjustable margins.
@@ -168,7 +172,9 @@ def pdf_viewer(
         scroll_to_page=scroll_to_page,
         scroll_to_annotation=scroll_to_annotation,
         scroll_behavior=scroll_behavior,
-        allow_clickable_annotations_with_text_rendering=allow_clickable_annotations_with_text_rendering
+        allow_clickable_annotations_with_text_rendering=allow_clickable_annotations_with_text_rendering,
+        persistent_highlight=persistent_highlight,
+        persistent_highlight_color=persistent_highlight_color,
     )
 
     # Execute the custom callback function. Streamlit returns the last component value on every rerun,
